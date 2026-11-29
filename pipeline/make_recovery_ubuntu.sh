@@ -118,6 +118,13 @@ fi
 
 if [ "$(id -u)" -eq 0 ]; then SUDO=(); else SUDO=(sudo -n); fi
 
+# host_apply.sh has just rewritten the GPT.  If the kernel still has stale
+# partition devices, find_esp() falls back to a losetup mapping of the exact
+# partition range; such a loop device has no PARTUUID and cannot be used in
+# the recovery fstab.  Re-read the table before discovering partitions.
+"${SUDO[@]}" partprobe "$DISK" >/dev/null 2>&1 || true
+"${SUDO[@]}" partx -u "$DISK" >/dev/null 2>&1 || true
+
 ESPDEV=$(find_esp "$DISK")
 ROOTDEV=$(find_ubuntu_root "$DISK")
 [ -n "$ESPDEV" ] || { echo "recovery: no EFI System partition on $DISK" >&2; exit 1; }
@@ -180,6 +187,13 @@ ESP_PARTUUID=$("${SUDO[@]}" blkid -s PARTUUID -o value "$ESPDEV" 2>/dev/null || 
 [ -n "$ESP_UUID" ] || { echo "recovery: $ESPDEV has no UUID" >&2; exit 1; }
 [ -n "$ESP_PARTUUID" ] || {
     echo "recovery: $ESPDEV has no PARTUUID; cannot write a stable fstab" >&2
+    case "$ESPDEV" in
+        /dev/loop*)
+            echo "  the ESP was found through a loop fallback, not a real" >&2
+            echo "  partition device.  Re-read the partition table (partprobe /" >&2
+            echo "  partx -u $DISK) and retry." >&2
+            ;;
+    esac
     exit 1
 }
 

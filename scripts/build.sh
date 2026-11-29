@@ -12,6 +12,11 @@
 # --virtio accepts virtio-win.iso or virtio-win-*.noarch.rpm.  The RPM is about
 # a third of the size and is read without mounting (rpm2cpio + cpio).
 #
+# --env-file FILE reads WIN_USERNAME / WIN_PASSWORD / COMPUTER_NAME / TIMEZONE
+# from a shell-style file and exports them.  Use it instead of `sudo env
+# VAR=value ...`: sudo strips environment variables, but not CLI arguments.
+# Quote values that contain spaces, and keep the file in /dev/shm (RAM).
+#
 # Add --fresh-ubuntu to build a small Ubuntu recovery system on an empty (or
 # disposable) disk: p1=ESP (100 MiB), p2=Ubuntu (RECOVERY_SIZE, default 4G)
 # and p3=Windows (the rest).  Nothing from the old disk is reused, not even
@@ -105,6 +110,7 @@ REBUILD_OEMDRV=${REBUILD_OEMDRV:-0}
 BUILD_DIR=${BUILD_DIR:-}
 MIN_FREE_GB=${MIN_FREE_GB:-}
 SHM_SIZE=${SHM_SIZE:-100%}
+ENV_FILE=${ENV_FILE:-}
 LIVE=0
 YES=0
 
@@ -127,6 +133,7 @@ while [ $# -gt 0 ]; do
         --build-dir) BUILD_DIR=$2; shift 2 ;;
         --min-free-gb) MIN_FREE_GB=$2; shift 2 ;;
         --shm-size) SHM_SIZE=$2; shift 2 ;;
+        --env-file) ENV_FILE=$2; shift 2 ;;
         --fresh-ubuntu) FRESH_UBUNTU=1; shift ;;
         --ubuntu-size) RECOVERY_SIZE=$2; UBUNTU_SIZE_SET=1; shift 2 ;;
         --winre-partition) WINRE_PARTITION=1; shift ;;
@@ -143,6 +150,17 @@ while [ $# -gt 0 ]; do
         *) echo "build: unknown argument: $1" >&2; usage 1 ;;
     esac
 done
+
+# Credentials are environment variables, which sudo strips.  Pass them as a
+# normal CLI argument instead: --env-file reads a shell-style file (best kept
+# in /dev/shm) and exports everything in it.  Values with spaces need quotes.
+if [ -n "$ENV_FILE" ]; then
+    [ -r "$ENV_FILE" ] || { echo "build: cannot read $ENV_FILE" >&2; exit 2; }
+    set -a
+    # shellcheck disable=SC1090
+    . "$ENV_FILE"
+    set +a
+fi
 
 # --ubuntu-size only makes sense when a new recovery partition is created.
 if [ "$UBUNTU_SIZE_SET" = 1 ] && [ "$FRESH_UBUNTU" != 1 ]; then

@@ -296,12 +296,6 @@ curl -LO https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/archiv
 `sudo apt-get install -y rpm2cpio cpio` を追加してください（ISO なら不要）。
 loop mount しないので、`umount` の後始末も要りません。
 
-```bash
-sudo ./scripts/build.sh --disk /dev/sdb \
-  --iso /dev/shm/iso/Win11_ARM64_26H2.iso \
-  --virtio /dev/shm/iso/virtio-win-0.1.302-1.noarch.rpm --yes
-```
-
 一度ビルドした後の `build/drivers/` を保存しておけば、次回は `--drivers`
 で ISO も RPM も不要になります（vioscsi と netkvm だけで数 MB）。
 
@@ -337,6 +331,73 @@ sudo ./scripts/build.sh --disk /dev/sda \
 `--yes` を付けるまで実際には書き込みません。`--yes` を付けると、対象デバイスの
 model / serial / size を表示し、ISO のコピーとマウント解除を行ってから
 書き込みを始めます。
+
+### 引数
+
+| 引数 | 必須 | 指定内容 | 既定・例 |
+|---|---|---|---|
+| `--disk DEVICE` | ○※ | 書き込むブロックデバイス | `/dev/sdb`（2-A）/ `/dev/sda`（2-B） |
+| `--image PATH` | ○※ | qcow2 を作る（約 80 GB の空きが必要） | `build/win11-arm64.qcow2` |
+| `--iso PATH` | ○ | Windows 11 ARM64 ISO | `/dev/shm/iso/Win11_ARM64_26H2.iso` |
+| `--virtio PATH` | ○† | virtio-win の ISO または RPM（拡張子で判定） | `/dev/shm/iso/virtio-win.iso` |
+| `--drivers DIR` | ○† | 保存済み `build/drivers/`（ISO / RPM が不要になる） | — |
+| `--yes` | 書き込み時のみ | 実際に書き込む（無いと dry run） | — |
+| `--mem MB` | — | QEMU ゲストのメモリ | `6144` |
+| `--smp N` | — | vCPU 数 | ホストの CPU 数 |
+| `--boot-menu SEC` | — | 起動メニューの表示時間 | `1`（`0` で非表示） |
+| `--fresh-ubuntu` | — | ESP ごと作り直し、Windows + 復旧 Ubuntu を入れる | — |
+| `--ubuntu-size SIZE` | `--fresh-ubuntu` 時のみ | 復旧 Ubuntu のサイズ | `4G` |
+| `--reuse-ubuntu` | — | p2 の Ubuntu を残す（上級者向け） | — |
+| `--winre-partition` | — | 専用 WinRE パーティション p4 を作る | — |
+| `--winre-size SIZE` | — | p4 のサイズ（最小 1 GiB） | `1G` |
+| `--build-dir DIR` | — | 一時ファイル置き場 | `build/`（live では `/dev/shm/build`） |
+| `--min-free-gb N` | — | 空き容量の判定閾値 | raw 3 / qcow2 80 |
+| `--env-file FILE` | — | 資格情報ファイル（下記） | — |
+
+※ `--disk` か `--image` の**どちらか一方が必須**（両方は不可）。
+† `--virtio` か `--drivers` の**どちらか一方が必須**。
+
+`--size` / `--image-index` / `--shm-size` などは通常不要です（内部は
+[docs/BUILD.md](docs/BUILD.md) を参照）。
+
+### 資格情報
+
+| 環境変数 | 内容 | 既定値 |
+|---|---|---|
+| `WIN_USERNAME` | ユーザー名 | `User` |
+| `WIN_PASSWORD` | パスワード | `oci-a1` |
+| `COMPUTER_NAME` | PC 名 | `OCI-WIN` |
+| `TIMEZONE` | タイムゾーン | `Tokyo Standard Time` |
+
+優先順位は **環境変数（`--env-file` を含む）> 組み込み既定値** です。
+GitHub Actions では Secrets / Variables が環境変数として渡されます。
+
+`sudo` は環境変数を捨てるので、`sudo env VAR=...` を並べる代わりに
+**`--env-file`** を使います。引数は sudo を通しても残ります。
+ファイルは RAM（`/dev/shm`）に置き、空白を含む値はクォートしてください。
+
+```bash
+cat > /dev/shm/win11.env <<'EOF'
+WIN_USERNAME='User'
+WIN_PASSWORD='oci-a1'
+COMPUTER_NAME='OCI-WIN'
+TIMEZONE='Tokyo Standard Time'
+EOF
+
+# 解決後の値を確認（ファイルは書かない）
+set -a; . /dev/shm/win11.env; set +a
+python3 internal/render.py --check
+
+sudo ./scripts/build.sh --env-file /dev/shm/win11.env --disk /dev/sda \
+  --iso /dev/shm/iso/Win11_ARM64_26H2.iso \
+  --virtio /dev/shm/iso/virtio-win.iso --yes
+```
+
+> **警告**: `oci-a1` は意図的に弱い既定値です。パスワードは完成イメージに
+> 平文で埋め込まれます。Secrets は「リポジトリに出さない」だけで、
+> イメージを守るものではありません。RDP (3389) と WinRM (5985) を
+> インターネットへ直接公開しないでください。VPN / Tailscale / OCI の
+> プライベートサブネット内でのみ使用してください。
 
 ARM64 の Windows は EMS/SAC に対応していません。`bcdedit /ems` や
 `/emssettings` は成功したように見えますが、実際には BCD へ x86 COM1 前提の
@@ -423,53 +484,6 @@ sudo ./scripts/build.sh --fresh-ubuntu --winre-partition --disk /dev/sdb \
   Windows のみの構成では Windows Boot Manager のメニューが表示されます
 - ARM64 の Windows は EMS/SAC に対応していないため、Windows 側のシリアル
   復旧はできません。Windows の復旧は RDP / WinRM を使ってください
-
-### 資格情報
-
-| 項目 | 既定値 | 上書き |
-|---|---|---|
-| ユーザー名 | `User` | `WIN_USERNAME` |
-| パスワード | `oci-a1` | `WIN_PASSWORD` |
-| PC 名 | `OCI-WIN` | `COMPUTER_NAME` |
-| タイムゾーン | `Tokyo Standard Time` | `TIMEZONE` |
-
-優先順位は **環境変数 > 組み込み既定値** です。設定ファイルはありません。
-GitHub Actions では Secrets / Variables が環境変数として渡されます。
-
-対話的に決める場合は `read` を使うと、パスワードがシェル履歴に残りません。
-
-```bash
-read -rp 'ユーザー名 [User]: ' WIN_USERNAME
-read -rsp 'パスワード [oci-a1]: ' WIN_PASSWORD; echo
-read -rp 'PC 名 [OCI-WIN]: ' COMPUTER_NAME
-read -rp 'タイムゾーン [Tokyo Standard Time]: ' TIMEZONE
-
-# 空欄なら既定値を使う
-: "${WIN_USERNAME:=User}"
-: "${WIN_PASSWORD:=oci-a1}"
-: "${COMPUTER_NAME:=OCI-WIN}"
-: "${TIMEZONE:=Tokyo Standard Time}"
-export WIN_USERNAME WIN_PASSWORD COMPUTER_NAME TIMEZONE
-
-# 解決後の値を確認（ファイルは書かない）
-python3 internal/render.py --check
-
-# ビルド（sudo には明示的に値を渡す）
-sudo env WIN_USERNAME="$WIN_USERNAME" WIN_PASSWORD="$WIN_PASSWORD" \
-  COMPUTER_NAME="$COMPUTER_NAME" TIMEZONE="$TIMEZONE" \
-  ./scripts/build.sh --disk /dev/sda ...
-```
-
-`sudo VAR=value command`（または `sudo env VAR=value command`）は、
-`sudo -E` と違って sudoers の `env_reset` 設定に左右されず、そのコマンドに
-だけ値を渡せます。`scripts/build.sh` は内部で `internal/build-image.sh` を
-同じプロセスで呼ぶので、この値が `render.py` まで届きます。
-
-> **警告**: `oci-a1` は意図的に弱い既定値です。パスワードは完成イメージに
-> 平文で埋め込まれます。Secrets は「リポジトリに出さない」だけで、
-> イメージを守るものではありません。RDP (3389) と WinRM (5985) を
-> インターネットへ直接公開しないでください。VPN / Tailscale / OCI の
-> プライベートサブネット内でのみ使用してください。
 
 ### セキュリティ
 
