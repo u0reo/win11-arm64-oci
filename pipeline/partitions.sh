@@ -177,6 +177,32 @@ find_esp() {
     return 0
 }
 
+# PARTUUID of a partition device.  A loop fallback has no PARTUUID of its own,
+# so match the loop's byte offset to the GPT entry on the parent disk and read
+# that partition's unique GUID there.
+partuuid_of() {
+    local disk=$1 dev=$2 pu offset ssize n start
+    pu=$(sudo -n blkid -s PARTUUID -o value "$dev" 2>/dev/null || true)
+    [ -n "$pu" ] && { printf '%s\n' "$pu"; return 0; }
+    case "$dev" in
+        /dev/loop*)
+            offset=$(sudo -n losetup -O OFFSET -n "$dev" 2>/dev/null || true)
+            ssize=$(sudo -n blockdev --getss "$disk" 2>/dev/null || echo 512)
+            [ -n "$offset" ] || return 0
+            for n in $(gpt_part_numbers "$disk"); do
+                start=$(gpt_part_start "$disk" "$n")
+                [ -n "$start" ] || continue
+                [ $((start * ssize)) -eq "$offset" ] || continue
+                sudo -n sgdisk -i "$n" "$disk" |
+                    awk '/Partition unique GUID/ { print $NF; exit }' |
+                    tr 'A-Z' 'a-z'
+                return 0
+            done
+            ;;
+    esac
+    return 0
+}
+
 # Number of the Windows Recovery Environment partition.  Prints nothing
 # when the disk has no dedicated WinRE partition (the usual layout keeps
 # WinRE in C:).

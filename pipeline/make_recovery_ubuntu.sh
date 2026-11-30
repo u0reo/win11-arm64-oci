@@ -182,29 +182,7 @@ ESP_UUID=$("${SUDO[@]}" blkid -s UUID -o value "$ESPDEV")
 # mkfs.vfat assigns a new volume serial (= blkid's UUID) every time, so an
 # fstab that references the ESP by UUID breaks after compaction and drops the
 # system into emergency mode.  The GPT PARTUUID survives a reformat.
-ESP_PARTUUID=$("${SUDO[@]}" blkid -s PARTUUID -o value "$ESPDEV" 2>/dev/null || true)
-if [ -z "$ESP_PARTUUID" ]; then
-    # A loop fallback has no PARTUUID of its own.  Read the GPT entry from
-    # the parent disk instead: match the loop's byte offset to a partition's
-    # first sector, then use that partition's unique GUID.
-    case "$ESPDEV" in
-        /dev/loop*)
-            loop_offset=$("${SUDO[@]}" losetup -O OFFSET -n "$ESPDEV" 2>/dev/null || true)
-            ssize=$("${SUDO[@]}" blockdev --getss "$DISK" 2>/dev/null || echo 512)
-            if [ -n "$loop_offset" ]; then
-                for n in $(gpt_part_numbers "$DISK"); do
-                    start=$(gpt_part_start "$DISK" "$n")
-                    [ -n "$start" ] || continue
-                    [ $((start * ssize)) -eq "$loop_offset" ] || continue
-                    ESP_PARTUUID=$("${SUDO[@]}" sgdisk -i "$n" "$DISK" |
-                        awk '/Partition unique GUID/ { print $NF; exit }' |
-                        tr 'A-Z' 'a-z')
-                    break
-                done
-            fi
-            ;;
-    esac
-fi
+ESP_PARTUUID=$(partuuid_of "$DISK" "$ESPDEV")
 [ -n "$ROOT_UUID" ] || { echo "recovery: $ROOTDEV has no UUID" >&2; exit 1; }
 [ -n "$ESP_UUID" ] || { echo "recovery: $ESPDEV has no UUID" >&2; exit 1; }
 [ -n "$ESP_PARTUUID" ] || {

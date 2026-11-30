@@ -90,7 +90,7 @@ if [ -n "$ROOTPART" ] && sudo -n mount -t ext4 -o ro "$ROOTPART" "$ROOT"; then
     if [ -f "$FSTAB" ]; then
         ESP_FSTAB=$(awk '$2 ~ /^\/boot\/efi\/?$/ { print $1; exit }' "$FSTAB")
         ESP_UUID=$(sudo -n blkid -s UUID -o value "$ESPDEV" 2>/dev/null || true)
-        ESP_PARTUUID=$(sudo -n blkid -s PARTUUID -o value "$ESPDEV" 2>/dev/null || true)
+        ESP_PARTUUID=$(partuuid_of "$DEV" "$ESPDEV")
         if [ -z "$ESP_FSTAB" ]; then
             echo "  no /boot/efi line in /etc/fstab (ESP will not be mounted)"
         else
