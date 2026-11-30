@@ -423,38 +423,46 @@ if [ "$FROM_STEP" -le 11 ]; then
         shutdown_deadline=$(( $(date +%s) + SHUTDOWN_TIMEOUT ))
         accepted=0
         forced=0
+        auth_errors=0
         while [ "$(date +%s)" -lt "$shutdown_deadline" ] && qemu_running; do
-            if [ -z "${WIN_USERNAME:-}" ] || [ -z "${WIN_PASSWORD:-}" ]; then
-                echo "WIN_USERNAME/WIN_PASSWORD are not set; cannot shut down over WinRM" >&2
+            force_arg=""
+            [ "$forced" = 1 ] && force_arg="--force"
+            if out=$(timeout "$SHUTDOWN_ATTEMPT_TIMEOUT" \
+                     python3 "$HERE/winrm-guest.py" shutdown $force_arg 2>&1); then
+                rc=0
             else
-                force_arg=""
-                [ "$forced" = 1 ] && force_arg="--force"
-                if out=$(timeout "$SHUTDOWN_ATTEMPT_TIMEOUT" \
-                         python3 "$HERE/winrm-guest.py" shutdown $force_arg 2>&1); then
-                    rc=0
-                else
-                    rc=$?
-                fi
-                if [ -n "$out" ]; then echo "$out"; fi
-                case "$rc" in
-                    0)
-                        if [ "$forced" = 0 ]; then
-                            accepted=$(( accepted + 1 ))
-                            echo "  graceful shutdown request $accepted/$SHUTDOWN_MAX_TRIES accepted"
-                            if [ "$accepted" -ge "$SHUTDOWN_MAX_TRIES" ]; then
-                                forced=1
-                                echo "  guest is still running; retrying with shutdown /f"
-                            fi
-                        fi
-                        ;;
-                    3)
-                        echo "  connection closed; the guest may already be powering down"
-                        ;;
-                    *)
-                        echo "  WinRM shutdown error (rc=$rc); retrying" >&2
-                        ;;
-                esac
+                rc=$?
             fi
+            if [ -n "$out" ]; then echo "$out"; fi
+            case "$rc" in
+                0)
+                    auth_errors=0
+                    if [ "$forced" = 0 ]; then
+                        accepted=$(( accepted + 1 ))
+                        echo "  graceful shutdown request $accepted/$SHUTDOWN_MAX_TRIES accepted"
+                        if [ "$accepted" -ge "$SHUTDOWN_MAX_TRIES" ]; then
+                            forced=1
+                            echo "  guest is still running; retrying with shutdown /f"
+                        fi
+                    fi
+                    ;;
+                3)
+                    echo "  connection closed; the guest may already be powering down"
+                    ;;
+                2)
+                    auth_errors=$(( auth_errors + 1 ))
+                    echo "  WinRM auth failed (rc=2); retrying" >&2
+                    if [ "$auth_errors" -ge 3 ]; then
+                        echo "WinRM authentication keeps failing.  If the image has" >&2
+                        echo "custom credentials, rerun with --env-file containing" >&2
+                        echo "the WIN_USERNAME / WIN_PASSWORD used for the build." >&2
+                        exit 1
+                    fi
+                    ;;
+                *)
+                    echo "  WinRM shutdown error (rc=$rc); retrying" >&2
+                    ;;
+            esac
             sleep "$SHUTDOWN_RETRY_INTERVAL"
         done
         if qemu_running; then

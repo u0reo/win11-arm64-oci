@@ -10,6 +10,10 @@ Usage:
     WIN_USERNAME=... WIN_PASSWORD=... winrm-guest.py ready
     WIN_USERNAME=... WIN_PASSWORD=... winrm-guest.py shutdown [--force]
 
+If neither variable is set, the built-in defaults from render.py are used
+(User / oci-a1), matching an image built without --env-file.  Set both
+variables when the image was built with custom credentials.
+
 Exit codes for `ready`:
     0  SETUP_READY printed, setup finished
     1  markers not present yet (normal while setup is running)
@@ -30,10 +34,18 @@ import winrm
 
 
 def make_session(port: int, timeout: int):
-    user = os.environ.get("WIN_USERNAME", "")
-    password = os.environ.get("WIN_PASSWORD", "")
-    if not user or not password:
-        raise SystemExit("WIN_USERNAME/WIN_PASSWORD are not set")
+    user_env = os.environ.get("WIN_USERNAME")
+    password_env = os.environ.get("WIN_PASSWORD")
+    if user_env is None and password_env is None:
+        # Same defaults as render.py: an image built without --env-file has
+        # exactly these credentials, so WinRM must use them too.
+        user, password = "User", "oci-a1"
+        print("winrm: using built-in credentials (User / oci-a1)",
+              file=sys.stderr)
+    elif not user_env or not password_env:
+        raise SystemExit("set both WIN_USERNAME and WIN_PASSWORD")
+    else:
+        user, password = user_env, password_env
 
     return winrm.Session(
         f"http://127.0.0.1:{port}/wsman",
